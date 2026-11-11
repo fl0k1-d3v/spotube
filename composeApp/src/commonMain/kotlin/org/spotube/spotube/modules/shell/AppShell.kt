@@ -402,7 +402,17 @@ internal fun CompactPlayerOverlay(
                                 .zeroSizeUnless(floatingPlayerVisible)
                                 .graphicsLayer {
                                     alpha = viewModel.floatingPlayerAlpha(progress)
-                                })
+                                }
+                                // Tapping the floating player expands it, mirroring the
+                                // swipe-up gesture. The inner play/pause and heart buttons win
+                                // hit-testing, so they keep working without expanding the sheet.
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {
+                                        scope.launch { sheetState.animateTo(SheetDetent.FullyExpanded) }
+                                    }
+                                ))
                     }
                 }
             }

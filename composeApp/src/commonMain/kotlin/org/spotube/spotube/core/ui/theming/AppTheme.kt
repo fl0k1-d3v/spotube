@@ -44,7 +44,6 @@ import org.spotube.millennium.composables.defaultMillenniumTopAppBarTheme
 import org.spotube.millennium.theme.MillenniumColors
 import org.spotube.millennium.theme.MillenniumDarkThemeComponents
 import org.spotube.millennium.theme.MillenniumLightThemeComponents
-import org.spotube.millennium.theme.MillenniumPalette
 import org.spotube.millennium.theme.MillenniumTheme
 import org.spotube.millennium.theme.MillenniumThemeConfig
 
@@ -206,7 +205,7 @@ fun SpotubeTheme(
         Theme.DARK -> true
         Theme.SYSTEM -> isSystemDarkTheme()
     }
-    val palette: MillenniumPalette = settings.palette
+    val palette = settings.palette
 
     val darkTheme = MillenniumDarkThemeComponents
     val lightTheme = MillenniumLightThemeComponents
@@ -214,7 +213,8 @@ fun SpotubeTheme(
     MillenniumTheme(
         dark = isDarkTheme,
         config = MillenniumThemeConfig(
-            palette = palette,
+            colorSchemes = palette.colorSchemes,
+            palette = palette.millenniumPalette,
             dark = darkTheme.copy(
                 topAppBarTheme = MillenniumTopAppBarTheme(
                     properties = darkTheme.topAppBarTheme.properties.copy(

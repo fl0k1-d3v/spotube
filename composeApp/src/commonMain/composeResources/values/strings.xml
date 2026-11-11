@@ -171,6 +171,8 @@
     <string name="settings_palette_blue">Blue</string>
     <string name="settings_palette_orange">Orange</string>
     <string name="settings_palette_lime">Lime</string>
+    <string name="settings_palette_monochrome">Monochrome</string>
+    <string name="settings_palette_olive">Army Olive</string>
 
     <string name="settings_download_folder_title">Download folder override</string>
     <string name="settings_download_folder_current">Current folder: %1$s</string>

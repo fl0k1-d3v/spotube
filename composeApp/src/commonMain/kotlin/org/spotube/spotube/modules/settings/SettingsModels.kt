@@ -21,11 +21,19 @@ import org.spotube.plugin_interfaces.plugin_apis.audio.AudioFormat
 import org.spotube.plugin_interfaces.plugin_apis.audio.AudioQuality
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import org.spotube.millennium.theme.MillenniumPalette
 
 @Serializable
 enum class Theme {
     LIGHT, DARK, SYSTEM
+}
+
+/**
+ * Accent palettes offered in Appearance settings. Blue/Orange/Lime keep the names of the
+ * Millennium palettes they used to be stored as, so existing settings still decode.
+ */
+@Serializable
+enum class AppPalette {
+    Blue, Orange, Lime, Monochrome, Olive
 }
 
 @Serializable
@@ -39,7 +47,7 @@ data class UserSettings(
 
     // Appearance
     val theme: Theme = Theme.SYSTEM,
-    val palette: MillenniumPalette = MillenniumPalette.Blue,
+    val palette: AppPalette = AppPalette.Blue,
 
     // Playback
     val streamingMusicFormat: AudioFormat = defaultStreamingMusicFormat(),

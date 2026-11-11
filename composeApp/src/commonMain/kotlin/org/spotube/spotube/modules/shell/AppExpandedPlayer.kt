@@ -22,8 +22,14 @@ import org.spotube.millennium.composables.MillenniumIcon
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,16 +72,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -117,6 +128,8 @@ import org.spotube.spotube.resources.iconsax.IconsaxRepeateOne
 import org.spotube.spotube.resources.iconsax.IconsaxShuffle
 import org.spotube.spotube.resources.iconsax.InconsaxClock
 import org.spotube.spotube.resources.iconsax.SwapHorizontal2
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -211,7 +224,6 @@ fun AppExpandedPlayer(
     val snackbarHostState = remember { MillenniumSnackbarHostState() }
     val albumArtModifier =
         rememberSharedAlbumArtModifier(sharedTransitionScope, animatedVisibilityScope)
-    val coverModel = playerUiState.coverModel
     var isSeeking by remember { mutableStateOf(false) }
     var seekProgress by remember { mutableFloatStateOf(playerUiState.progress) }
     val moreOptionsSheetState = rememberModalBottomSheetState(
@@ -238,12 +250,20 @@ fun AppExpandedPlayer(
 
     fun onSkipPrevious() {
         if (isJamGuest) return
-        scope.launch { audioPlayer.skipToPrevious() }
+        scope.launch {
+            audioPlayer.skipToPrevious()
+            // Navigating to a track starts it playing instead of leaving it paused.
+            audioPlayer.play()
+        }
     }
 
     fun onSkipNext() {
         if (isJamGuest) return
-        scope.launch { audioPlayer.skipToNext() }
+        scope.launch {
+            audioPlayer.skipToNext()
+            // Navigating to a track starts it playing instead of leaving it paused.
+            audioPlayer.play()
+        }
     }
 
     fun onShuffleToggle() {
@@ -487,28 +507,18 @@ fun AppExpandedPlayer(
                 }
             }
 
-            Box(
+            AlbumArtCarousel(
+                current = playerUiState.currentQueueEntry,
+                neighbours = playerUiState.neighbours,
+                contentDescription = playerUiState.title,
+                enabled = !isJamGuest,
+                currentArtModifier = albumArtModifier,
+                onSkipPrevious = { onSkipPrevious() },
+                onSkipNext = { onSkipNext() },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 20.dp, bottom = 24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.84f)
-                        .aspectRatio(1f)
-                        .then(albumArtModifier)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(AppTheme.colors.surfaceContainerHighest)
-                ) {
-                    AsyncImage(
-                        model = coverModel,
-                        contentDescription = playerUiState.title,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                }
-            }
+                    .padding(top = 20.dp, bottom = 24.dp)
+            )
 
             Row(
                 modifier = Modifier
@@ -666,6 +676,116 @@ fun AppExpandedPlayer(
             hostState = snackbarHostState,
             modifier = Modifier.align(Alignment.BottomCenter)
         )
+    }
+}
+
+/**
+ * Album art that follows the finger horizontally. The neighbouring tracks' art sits one slot
+ * to each side, so dragging peeks at them; releasing past the threshold (or flinging) slides
+ * the neighbour into place and skips to it. Tracks two away are laid out off-screen too, so
+ * their art is already loaded when a skip brings them next to the current one.
+ */
+@Composable
+private fun AlbumArtCarousel(
+    current: QueueEntry?,
+    neighbours: QueueNeighbours,
+    contentDescription: String,
+    enabled: Boolean,
+    currentArtModifier: Modifier,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val previous = neighbours.previous
+    val next = neighbours.next
+    val scope = rememberCoroutineScope()
+    val flingVelocity = with(LocalDensity.current) { 600.dp.toPx() }
+    val currentKey = current?.queueIdentity
+    val latestKey by rememberUpdatedState(currentKey)
+    var slotWidth by remember { mutableFloatStateOf(0f) }
+    // Keyed on the track so that, when a committed swipe lands, the offset resets to 0 in the
+    // same frame the neighbour becomes the current track and the art doesn't jump.
+    var offset by remember(currentKey) { mutableFloatStateOf(0f) }
+    var settleJob by remember { mutableStateOf<Job?>(null) }
+
+    val dragState = rememberDraggableState { delta ->
+        val proposed = offset + delta
+        val towardsMissing = (proposed < 0f && next == null) || (proposed > 0f && previous == null)
+        offset = if (towardsMissing) {
+            (offset + delta * 0.35f).coerceIn(-slotWidth * 0.25f, slotWidth * 0.25f)
+        } else {
+            proposed.coerceIn(-slotWidth, slotWidth)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .onSizeChanged { slotWidth = it.width.toFloat() }
+            .draggable(
+                state = dragState,
+                orientation = Orientation.Horizontal,
+                enabled = enabled && slotWidth > 0f,
+                onDragStarted = { settleJob?.cancel() },
+                onDragStopped = { velocity ->
+                    val threshold = slotWidth * 0.35f
+                    val target = when {
+                        next != null && offset < 0f &&
+                            (offset < -threshold || velocity < -flingVelocity) -> -slotWidth
+                        previous != null && offset > 0f &&
+                            (offset > threshold || velocity > flingVelocity) -> slotWidth
+                        else -> 0f
+                    }
+                    val keyAtRelease = currentKey
+                    settleJob = scope.launch {
+                        animate(
+                            initialValue = offset,
+                            targetValue = target,
+                            initialVelocity = velocity,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        ) { value, _ -> offset = value.coerceIn(-slotWidth, slotWidth) }
+                        if (target == 0f) return@launch
+                        if (target < 0f) onSkipNext() else onSkipPrevious()
+                        // If the skip never lands (e.g. the player refused it), slide back.
+                        delay(1_500)
+                        if (latestKey == keyAtRelease) {
+                            animate(offset, 0f) { value, _ -> offset = value }
+                        }
+                    }
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        val tiles = listOfNotNull(
+            neighbours.beforePrevious?.let { -2 to it },
+            previous?.let { -1 to it },
+            0 to current,
+            next?.let { 1 to it },
+            neighbours.afterNext?.let { 2 to it }
+        )
+        tiles.forEach { (slot, entry) ->
+            // Keyed on the track, so a tile keeps its loaded image as it moves between slots.
+            key(entry?.queueIdentity) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.84f)
+                        .aspectRatio(1f)
+                        .graphicsLayer { translationX = offset + slot * slotWidth }
+                        .then(if (slot == 0) currentArtModifier else Modifier)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(AppTheme.colors.surfaceContainerHighest)
+                ) {
+                    AsyncImage(
+                        model = entry?.artworkModel,
+                        contentDescription = if (slot == 0) contentDescription else null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+            }
+        }
     }
 }
 

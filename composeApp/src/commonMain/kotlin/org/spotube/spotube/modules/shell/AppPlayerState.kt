@@ -20,6 +20,7 @@ package org.spotube.spotube.modules.shell
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import org.spotube.spotube.core.audioplayer.AudioPlayerInterface
 import org.spotube.spotube.core.audioplayer.AudioPlayerQueue
 import org.spotube.spotube.core.audioplayer.LoopState
@@ -38,6 +39,28 @@ internal data class PlayerArtist(
     val name: String
 )
 
+/**
+ * Entries around the current one in play order. [previous]/[next] are what a skip lands on;
+ * [beforePrevious]/[afterNext] are one further out, so their art is already loaded by the time
+ * a skip makes them neighbours. The outer two are null when they repeat a closer entry.
+ */
+internal data class QueueNeighbours(
+    val beforePrevious: QueueEntry? = null,
+    val previous: QueueEntry? = null,
+    val next: QueueEntry? = null,
+    val afterNext: QueueEntry? = null
+)
+
+/**
+ * Identifies the track an entry plays. Not [QueueEntry.url]: streaming entries keep a blank url
+ * (only the media item gets the resolved stream url), so every one of them would match.
+ */
+internal val QueueEntry.queueIdentity: String
+    get() = when (this) {
+        is QueueEntry.StreamingTrack -> "track:${track.id}"
+        is QueueEntry.LocalTrack -> "local:$url"
+    }
+
 internal data class PlayerUiState(
     val queue: List<QueueEntry> = emptyList(),
     val currentQueueEntry: QueueEntry? = null,
@@ -51,7 +74,8 @@ internal data class PlayerUiState(
     val playerState: PlayerState = PlayerState.IDLE,
     val loopState: LoopState = LoopState.NONE,
     val isShuffling: Boolean = false,
-    val volume: Float = 0f
+    val volume: Float = 0f,
+    val neighbours: QueueNeighbours = QueueNeighbours()
 ) {
     val isPlaying: Boolean get() = playerState == PlayerState.PLAYING
 
@@ -98,6 +122,9 @@ internal fun rememberPlayerUiState(
     val fallbackTitle = stringResource(Res.string.player_fallback_title)
     val fallbackArtists = stringResource(Res.string.player_fallback_artists)
     val unknownAlbum = stringResource(Res.string.player_unknown_album)
+    val neighbours = remember(queue, currentQueueEntry, loopState) {
+        queueNeighbours(queue, currentQueueEntry, loopState)
+    }
 
     val state = PlayerUiState(
         queue = queue,
@@ -112,12 +139,45 @@ internal fun rememberPlayerUiState(
         playerState = playerState,
         loopState = loopState,
         isShuffling = isShuffling,
-        volume = volume
+        volume = volume,
+        neighbours = neighbours
     )
 
 //    val logger = rememberLogger<PlayerUiState>()
 //    logger.d { state.toDebugString() }
     return state
+}
+
+/**
+ * The entries either side of [current] in play order. Only repeat-all wraps around the ends;
+ * repeat-one does not affect manual skipping.
+ */
+private fun queueNeighbours(
+    queue: List<QueueEntry>,
+    current: QueueEntry?,
+    loopState: LoopState
+): QueueNeighbours {
+    if (current == null || queue.size < 2) return QueueNeighbours()
+    val currentIdentity = current.queueIdentity
+    val index = queue.indexOfFirst { it.queueIdentity == currentIdentity }
+    if (index < 0) return QueueNeighbours()
+    fun at(target: Int): QueueEntry? = when {
+        target in queue.indices -> queue[target]
+        loopState == LoopState.ALL -> queue[target.mod(queue.size)]
+        else -> null
+    }
+    val previous = at(index - 1)
+    val next = at(index + 1)
+    val closer = setOfNotNull(currentIdentity, previous?.queueIdentity, next?.queueIdentity)
+    val beforePrevious = at(index - 2)?.takeUnless { it.queueIdentity in closer }
+    return QueueNeighbours(
+        beforePrevious = beforePrevious,
+        previous = previous,
+        next = next,
+        afterNext = at(index + 2)?.takeUnless {
+            it.queueIdentity in closer || it.queueIdentity == beforePrevious?.queueIdentity
+        }
+    )
 }
 
 private fun QueueEntry.displayTitle(): String {

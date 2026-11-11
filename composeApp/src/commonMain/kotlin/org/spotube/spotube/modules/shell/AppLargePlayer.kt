@@ -192,12 +192,20 @@ fun AppLargePlayer(
 
     fun onSkipPrevious() {
         if (isJamGuest) return
-        scope.launch { audioPlayer.skipToPrevious() }
+        scope.launch {
+            audioPlayer.skipToPrevious()
+            // Navigating to a track starts it playing instead of leaving it paused.
+            audioPlayer.play()
+        }
     }
 
     fun onSkipNext() {
         if (isJamGuest) return
-        scope.launch { audioPlayer.skipToNext() }
+        scope.launch {
+            audioPlayer.skipToNext()
+            // Navigating to a track starts it playing instead of leaving it paused.
+            audioPlayer.play()
+        }
     }
 
     fun onShuffleToggle() {
