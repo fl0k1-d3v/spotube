@@ -47,12 +47,12 @@ plugins {
 }
 
 val bundleId = "org.spotube.spotube"
-val version = "6.0.0"
+val version = "6.1.0"
 // Set to N to release <version>-beta.N (same app id, icons and name as stable); null for a plain stable release.
 // Installer metadata (packageVersion) must stay numeric, so it keeps using plain `version`.
 val betaNumber: Int? = null
 // Betas share the stable app id, so bump this for every beta: Android only updates to a higher versionCode.
-val buildNumber = 47
+val buildNumber = 48
 // Desktop icon channel; Android picks its icons via the stable/nightly product flavor. Use -Pnightly=true.
 val isNightly = providers.gradleProperty("nightly").map { it.toBoolean() }.getOrElse(false)
 val desktopIconDir = if (isNightly) "icons/nightly" else "icons/stable"
@@ -72,7 +72,7 @@ val isProductionBuild = providers.gradleProperty("production").map { it.toBoolea
     }
 )
 val targetName = "Spotube"
-val homePageUrl = "https://spotube.cc"
+val homePageUrl = "https://spotube.org"
 val repositoryUrl = "https://github.com/team-spotube/spotube"
 val appVersionName = if (betaNumber != null) "$version-beta.$betaNumber" else version
 val appBuildNumber = if (isNightly) nightlyBuildNumber else buildNumber
@@ -109,6 +109,7 @@ listOf("linux", "aur", "flatpak", "winget", "chocolatey", "homebrew").forEach { 
                 "linuxAarch64" to "spotube-linux-$packagingVersion-aarch64.tar.xz",
                 "windowsX64" to "Spotube-windows-x86_64-setup.exe",
                 "macosArm64" to "Spotube-macos-apple-silicon.dmg",
+                "macosX64" to "Spotube-macos-intel.dmg",
             )
         )
         artifactsDir.set(packagingArtifactsDir)
@@ -254,6 +255,7 @@ kotlin {
 
                 // icons
                 implementation(libs.feather.icons)
+                implementation(libs.lucide.icons)
 
                 // androidx-datastore
                 implementation(libs.androidx.datastore)
@@ -299,6 +301,7 @@ kotlin {
             }
         }
         commonTest.dependencies {
+            implementation(libs.ktor.client.mock)
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutines.test)
         }
@@ -689,4 +692,14 @@ tasks.matching { it.name == "prepareAppResources" || it.name == "copyGraalvmAppR
     (this as? org.gradle.api.tasks.AbstractCopyTask)?.filesMatching("**/webkit2gtk-4.1/WebKit*Process") {
         permissions { unix("rwxr-xr-x") }
     }
+}
+
+// Theme packages under <repo>/themes are test inputs (ThemeGalleryTest packs and renders them).
+tasks.withType<Test>().configureEach {
+    inputs.files(fileTree(rootProject.file("themes")) { include("*/**") }).withPropertyName("themeFolders")
+    // Optional: THEMES_DIR=<path to a folder of theme folders> makes ThemeFolderValidationTest check and render them
+    // too (used for the separate themes repository).
+    val external = providers.environmentVariable("THEMES_DIR")
+    inputs.property("externalThemesDir", external.orElse(""))
+    external.orNull?.let { inputs.files(fileTree(it)).withPropertyName("externalThemeFiles") }
 }
